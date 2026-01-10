@@ -6,6 +6,7 @@ from pathlib import Path
 import click
 
 from . import calendar as calendar_module
+from . import events as events_module
 
 
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
@@ -31,12 +32,19 @@ from . import calendar as calendar_module
     show_default=True,
     help="Weekday to start the calendar grid.",
 )
+@click.option(
+    "--events",
+    "-e",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON file with events and recurrence rules.",
+)
 def main(
     year: int | None,
     month: int | None,
     output: Path | None,
     page_size: str,
     week_start: str,
+    events: Path | None,
 ) -> None:
     today = date.today()
     if year is None:
@@ -52,12 +60,18 @@ def main(
         output_dir.mkdir(parents=True, exist_ok=True)
         output = output_dir / calendar_module.default_output_path(year, month)
 
+    events_by_date = None
+    if events is not None:
+        loaded_events = events_module.load_events(events)
+        events_by_date = events_module.events_for_month(loaded_events, year, month)
+
     calendar_module.generate_month_pdf(
         year=year,
         month=month,
         output_path=output,
         page_size=calendar_module.PAGE_SIZES[page_size_key],
         firstweekday=calendar_module.WEEK_STARTS[week_start_key],
+        events_by_date=events_by_date,
     )
 
 
