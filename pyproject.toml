@@ -1,0 +1,6 @@
+[project]
+name = "calendar-planning"
+version = "0.1.0"
+description = "Planning and printing calendar to PDFs"
+requires-python = ">=3.13"
+dependencies = []
