@@ -3,13 +3,13 @@ from __future__ import annotations
 import calendar
 from datetime import date
 from pathlib import Path
-from typing import Mapping, TYPE_CHECKING
+from typing import Mapping, Sequence, TYPE_CHECKING
 
 from reportlab.lib.pagesizes import A4, LETTER
 from reportlab.pdfgen import canvas
 
 if TYPE_CHECKING:
-    from .events import Occurrence
+    from .events import Block, Occurrence
 
 PAGE_SIZES = {
     "A4": A4,
@@ -35,7 +35,11 @@ def draw_calendar(
     month: int,
     page_size: tuple[float, float],
     firstweekday: int,
+    block_occurrences_by_date: Mapping[date, list["Block"]] | None = None,
+    legend_items: Sequence["Block"] | None = None,
     events_by_date: Mapping[date, list["Occurrence"]] | None = None,
+    header_text: str | None = None,
+    footer_text: str | None = None,
 ) -> None:
     width, height = page_size
     margin = 36
@@ -49,14 +53,86 @@ def draw_calendar(
     right = width - margin
     top = height - margin
 
+    header_text = header_text.strip() if header_text else ""
+    footer_text = footer_text.strip() if footer_text else ""
+    if header_text:
+        header_font = "Helvetica"
+        header_font_size = 9
+        header_y = height - margin + 12
+        draw_centered_text(
+            pdf,
+            header_text,
+            (left + right) / 2,
+            header_y,
+            right - left,
+            header_font,
+            header_font_size,
+        )
+
     pdf.setFont("Helvetica-Bold", 18)
     pdf.drawCentredString(width / 2, top - 18, month_title(year, month))
 
-    grid_top = top - title_height - weekday_height
-    grid_height = height - margin - (margin + title_height + weekday_height)
+    legend_items = list(legend_items or [])
+    legend_height = legend_block_height(
+        pdf,
+        legend_items,
+        right - left,
+        font_name="Helvetica",
+        font_size=9,
+        swatch_size=10,
+        text_gap=4,
+        item_gap=12,
+    )
+
+    grid_top = top - title_height - legend_height - weekday_height
+    grid_height = height - margin - (margin + title_height + legend_height + weekday_height)
     grid_bottom = grid_top - grid_height
     col_width = (right - left) / 7
     row_height = grid_height / rows
+
+    if legend_items:
+        draw_legend(
+            pdf,
+            legend_items,
+            left,
+            top - title_height,
+            right,
+            font_name="Helvetica",
+            font_size=9,
+            swatch_size=10,
+            text_gap=4,
+            item_gap=12,
+        )
+
+    if footer_text:
+        footer_font = "Helvetica"
+        footer_font_size = 9
+        footer_y = max(10, margin - 18)
+        draw_centered_text(
+            pdf,
+            footer_text,
+            (left + right) / 2,
+            footer_y,
+            right - left,
+            footer_font,
+            footer_font_size,
+        )
+
+    if block_occurrences_by_date:
+        pdf.saveState()
+        for week_index, week in enumerate(weeks):
+            for day_index, day in enumerate(week):
+                if day == 0:
+                    continue
+                current_date = date(year, month, day)
+                blocks = block_occurrences_by_date.get(current_date, [])
+                if not blocks:
+                    continue
+                pdf.setFillColor(get_block_color(blocks[0].color))
+                x = left + day_index * col_width
+                y = grid_top - (week_index + 1) * row_height
+                pdf.rect(x, y, col_width, row_height, stroke=0, fill=1)
+        pdf.restoreState()
 
     pdf.setFont("Helvetica-Bold", 10)
     weekday_y = grid_top + 4
@@ -95,23 +171,18 @@ def draw_calendar(
                 continue
 
             pdf.setFont(event_font, event_font_size)
-            available_lines = max_event_lines
-            if len(occurrences) > max_event_lines:
-                available_lines = max_event_lines - 1
+            event_lines = build_event_lines(
+                pdf,
+                occurrences,
+                max_event_lines,
+                col_width - 4,
+                event_font,
+                event_font_size,
+            )
             event_y = y - 10
-            for occurrence in occurrences[:available_lines]:
-                label = fit_text(
-                    pdf,
-                    occurrence.label(),
-                    col_width - 4,
-                    event_font,
-                    event_font_size,
-                )
-                pdf.drawString(x, event_y, label)
+            for line in event_lines:
+                pdf.drawString(x, event_y, line)
                 event_y -= event_line_height
-            if len(occurrences) > max_event_lines:
-                remaining = len(occurrences) - available_lines
-                pdf.drawString(x, event_y, f"+{remaining} more")
             pdf.setFont("Helvetica", 9)
 
 
@@ -121,10 +192,25 @@ def generate_month_pdf(
     output_path: Path,
     page_size: tuple[float, float],
     firstweekday: int,
+    block_occurrences_by_date: Mapping[date, list["Block"]] | None = None,
+    legend_items: Sequence["Block"] | None = None,
     events_by_date: Mapping[date, list["Occurrence"]] | None = None,
+    header_text: str | None = None,
+    footer_text: str | None = None,
 ) -> None:
     pdf = canvas.Canvas(str(output_path), pagesize=page_size)
-    draw_calendar(pdf, year, month, page_size, firstweekday, events_by_date)
+    draw_calendar(
+        pdf,
+        year,
+        month,
+        page_size,
+        firstweekday,
+        block_occurrences_by_date,
+        legend_items,
+        events_by_date,
+        header_text,
+        footer_text,
+    )
     pdf.showPage()
     pdf.save()
 
@@ -143,3 +229,169 @@ def fit_text(
     while trimmed and pdf.stringWidth(trimmed + suffix, font_name, font_size) > max_width:
         trimmed = trimmed[:-1]
     return f"{trimmed}{suffix}" if trimmed else suffix
+
+
+def draw_centered_text(
+    pdf: canvas.Canvas,
+    text: str,
+    center_x: float,
+    y: float,
+    max_width: float,
+    font_name: str,
+    font_size: int,
+) -> None:
+    pdf.saveState()
+    pdf.setFont(font_name, font_size)
+    trimmed = fit_text(pdf, text, max_width, font_name, font_size)
+    pdf.drawCentredString(center_x, y, trimmed)
+    pdf.restoreState()
+
+
+def wrap_text(
+    pdf: canvas.Canvas,
+    text: str,
+    max_width: float,
+    font_name: str,
+    font_size: int,
+) -> list[str]:
+    if not text:
+        return [""]
+
+    lines: list[str] = []
+    for raw_line in text.splitlines():
+        words = raw_line.split()
+        if not words:
+            lines.append("")
+            continue
+        current = ""
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            if pdf.stringWidth(candidate, font_name, font_size) <= max_width:
+                current = candidate
+                continue
+            if current:
+                lines.append(current)
+            if pdf.stringWidth(word, font_name, font_size) <= max_width:
+                current = word
+                continue
+            chunk = ""
+            for ch in word:
+                if pdf.stringWidth(chunk + ch, font_name, font_size) <= max_width:
+                    chunk += ch
+                else:
+                    if chunk:
+                        lines.append(chunk)
+                    chunk = ch
+            current = chunk
+        if current:
+            lines.append(current)
+    return lines
+
+
+def build_event_lines(
+    pdf: canvas.Canvas,
+    occurrences: Sequence["Occurrence"],
+    max_lines: int,
+    max_width: float,
+    font_name: str,
+    font_size: int,
+) -> list[str]:
+    if max_lines <= 0:
+        return []
+    lines: list[str] = []
+    shown = 0
+    for occurrence in occurrences:
+        wrapped = wrap_text(
+            pdf,
+            occurrence.label(),
+            max_width,
+            font_name,
+            font_size,
+        )
+        if len(lines) + len(wrapped) > max_lines:
+            break
+        lines.extend(wrapped)
+        shown += 1
+
+    remaining = len(occurrences) - shown
+    if remaining > 0:
+        if not lines:
+            return [f"+{remaining} more"]
+        if len(lines) < max_lines:
+            lines.append(f"+{remaining} more")
+        else:
+            lines[-1] = f"+{remaining} more"
+    return lines
+
+
+def legend_block_height(
+    pdf: canvas.Canvas,
+    items: Sequence["Block"],
+    max_width: float,
+    *,
+    font_name: str,
+    font_size: int,
+    swatch_size: float,
+    text_gap: float,
+    item_gap: float,
+) -> float:
+    if not items:
+        return 0
+    lines = 1
+    line_width = 0.0
+    for item in items:
+        label_width = pdf.stringWidth(item.title, font_name, font_size)
+        item_width = swatch_size + text_gap + label_width + item_gap
+        if line_width + item_width > max_width and line_width > 0:
+            lines += 1
+            line_width = item_width
+        else:
+            line_width += item_width
+    line_height = max(swatch_size, font_size) + 4
+    return lines * line_height
+
+
+def draw_legend(
+    pdf: canvas.Canvas,
+    items: Sequence["Block"],
+    left: float,
+    top: float,
+    right: float,
+    *,
+    font_name: str,
+    font_size: int,
+    swatch_size: float,
+    text_gap: float,
+    item_gap: float,
+) -> None:
+    if not items:
+        return
+    pdf.saveState()
+    pdf.setFont(font_name, font_size)
+    max_width = right - left
+    line_height = max(swatch_size, font_size) + 4
+    line_top = top - 2
+    x = left
+    for item in items:
+        label_width = pdf.stringWidth(item.title, font_name, font_size)
+        item_width = swatch_size + text_gap + label_width + item_gap
+        if x + item_width > left + max_width and x > left:
+            x = left
+            line_top -= line_height
+        pdf.setFillColor(get_block_color(item.color))
+        pdf.rect(x, line_top - swatch_size, swatch_size, swatch_size, stroke=0, fill=1)
+        pdf.setFillColorRGB(0, 0, 0)
+        pdf.drawString(x + swatch_size + text_gap, line_top - font_size, item.title)
+        x += item_width
+    pdf.restoreState()
+
+
+def get_block_color(value: str) -> "colors.Color":
+    from reportlab.lib import colors
+
+    if not hasattr(get_block_color, "_cache"):
+        setattr(get_block_color, "_cache", {})
+    cache = getattr(get_block_color, "_cache")
+    if value not in cache:
+        cache[value] = colors.HexColor(value)
+    return cache[value]

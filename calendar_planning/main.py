@@ -36,7 +36,17 @@ from . import events as events_module
     "--events",
     "-e",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="JSON file with events and recurrence rules.",
+    help="JSON file with events and block definitions.",
+)
+@click.option(
+    "--header",
+    type=str,
+    help="Header text printed above the calendar.",
+)
+@click.option(
+    "--footer",
+    type=str,
+    help="Footer text printed below the calendar.",
 )
 def main(
     year: int | None,
@@ -45,6 +55,8 @@ def main(
     page_size: str,
     week_start: str,
     events: Path | None,
+    header: str | None,
+    footer: str | None,
 ) -> None:
     today = date.today()
     if year is None:
@@ -61,9 +73,15 @@ def main(
         output = output_dir / calendar_module.default_output_path(year, month)
 
     events_by_date = None
+    block_occurrences_by_date = None
+    legend_items = None
     if events is not None:
-        loaded_events = events_module.load_events(events)
+        loaded_events, loaded_blocks = events_module.load_calendar_data(events)
         events_by_date = events_module.events_for_month(loaded_events, year, month)
+        block_occurrences_by_date = events_module.blocks_for_month(
+            loaded_blocks, year, month
+        )
+        legend_items = events_module.block_legend_items(loaded_blocks)
 
     calendar_module.generate_month_pdf(
         year=year,
@@ -71,7 +89,11 @@ def main(
         output_path=output,
         page_size=calendar_module.PAGE_SIZES[page_size_key],
         firstweekday=calendar_module.WEEK_STARTS[week_start_key],
+        block_occurrences_by_date=block_occurrences_by_date,
+        legend_items=legend_items,
         events_by_date=events_by_date,
+        header_text=header,
+        footer_text=footer,
     )
 
 
