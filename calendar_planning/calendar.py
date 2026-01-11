@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Mapping, Sequence, TYPE_CHECKING
 
 from reportlab.lib.pagesizes import A4, LETTER
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 if TYPE_CHECKING:
@@ -44,6 +46,8 @@ def draw_calendar(
     events_by_date: Mapping[date, list["Occurrence"]] | None = None,
     header_text: str | None = None,
     footer_text: str | None = None,
+    font_regular: str = "Helvetica",
+    font_bold: str = "Helvetica-Bold",
 ) -> None:
     width, height = page_size
     margin = 36
@@ -60,7 +64,7 @@ def draw_calendar(
     header_text = header_text.strip() if header_text else ""
     footer_text = footer_text.strip() if footer_text else ""
     if header_text:
-        header_font = "Helvetica"
+        header_font = font_regular
         header_font_size = 9
         header_y = height - margin + 12
         draw_centered_text(
@@ -73,7 +77,7 @@ def draw_calendar(
             header_font_size,
         )
 
-    pdf.setFont("Helvetica-Bold", 18)
+    pdf.setFont(font_bold, 18)
     pdf.drawCentredString(width / 2, top - 18, month_title(year, month))
 
     legend_items = list(legend_items or [])
@@ -81,7 +85,7 @@ def draw_calendar(
         pdf,
         legend_items,
         right - left,
-        font_name="Helvetica",
+        font_name=font_regular,
         font_size=9,
         swatch_size=10,
         text_gap=4,
@@ -101,7 +105,7 @@ def draw_calendar(
             left,
             top - title_height,
             right,
-            font_name="Helvetica",
+            font_name=font_regular,
             font_size=9,
             swatch_size=10,
             text_gap=4,
@@ -109,7 +113,7 @@ def draw_calendar(
         )
 
     if footer_text:
-        footer_font = "Helvetica"
+        footer_font = font_regular
         footer_font_size = 9
         footer_y = max(10, margin - 18)
         draw_centered_text(
@@ -138,7 +142,7 @@ def draw_calendar(
                 pdf.rect(x, y, col_width, row_height, stroke=0, fill=1)
         pdf.restoreState()
 
-    pdf.setFont("Helvetica-Bold", 10)
+    pdf.setFont(font_bold, 10)
     weekday_y = grid_top + 4
     day_labels = [
         calendar.day_abbr[(firstweekday + offset) % 7] for offset in range(7)
@@ -155,8 +159,8 @@ def draw_calendar(
         y = grid_top - row * row_height
         pdf.line(left, y, right, y)
 
-    pdf.setFont("Helvetica", 9)
-    event_font = "Helvetica-Bold"
+    pdf.setFont(font_regular, 9)
+    event_font = font_bold
     event_font_size = 7
     event_line_height = event_font_size + 2
     max_event_lines = max(0, int((row_height - 18) // event_line_height))
@@ -187,7 +191,7 @@ def draw_calendar(
             for line in event_lines:
                 pdf.drawString(x, event_y, line)
                 event_y -= event_line_height
-            pdf.setFont("Helvetica", 9)
+            pdf.setFont(font_regular, 9)
 
 
 def generate_month_pdf(
@@ -201,6 +205,8 @@ def generate_month_pdf(
     events_by_date: Mapping[date, list["Occurrence"]] | None = None,
     header_text: str | None = None,
     footer_text: str | None = None,
+    font_regular: str = "Helvetica",
+    font_bold: str = "Helvetica-Bold",
 ) -> None:
     pdf = canvas.Canvas(str(output_path), pagesize=page_size)
     draw_calendar(
@@ -214,6 +220,8 @@ def generate_month_pdf(
         events_by_date,
         header_text,
         footer_text,
+        font_regular,
+        font_bold,
     )
     pdf.showPage()
     pdf.save()
@@ -230,6 +238,8 @@ def generate_calendar_pdf(
     events_by_month: Mapping[int, Mapping[date, list["Occurrence"]]] | None = None,
     header_text: str | None = None,
     footer_text: str | None = None,
+    font_regular: str = "Helvetica",
+    font_bold: str = "Helvetica-Bold",
 ) -> None:
     pdf = canvas.Canvas(str(output_path), pagesize=page_size)
     total_pages = len(months)
@@ -245,9 +255,11 @@ def generate_calendar_pdf(
             events_by_month.get(month) if events_by_month else None,
             header_text,
             footer_text,
+            font_regular,
+            font_bold,
         )
         if total_pages > 1:
-            draw_page_number(pdf, page_index, total_pages, page_size)
+            draw_page_number(pdf, page_index, total_pages, page_size, font_regular)
         pdf.showPage()
     pdf.save()
 
@@ -439,10 +451,39 @@ def draw_page_number(
     page_number: int,
     total_pages: int,
     page_size: tuple[float, float],
+    font_name: str,
 ) -> None:
     width, _ = page_size
     margin = 36
     pdf.saveState()
-    pdf.setFont("Helvetica", 9)
+    pdf.setFont(font_name, 9)
     pdf.drawRightString(width - margin, 10, f"Page {page_number} of {total_pages}")
     pdf.restoreState()
+
+
+def register_fonts(
+    font_regular_path: Path | None,
+    font_bold_path: Path | None,
+) -> tuple[str, str]:
+    font_regular = "Helvetica"
+    font_bold = "Helvetica-Bold"
+
+    if font_regular_path is not None:
+        font_regular = f"{sanitize_font_name(font_regular_path.stem)}-Regular"
+        pdfmetrics.registerFont(TTFont(font_regular, str(font_regular_path)))
+
+    if font_bold_path is not None:
+        font_bold = f"{sanitize_font_name(font_bold_path.stem)}-Bold"
+        pdfmetrics.registerFont(TTFont(font_bold, str(font_bold_path)))
+    elif font_regular_path is not None:
+        font_bold = font_regular
+
+    if font_regular_path is None and font_bold_path is not None:
+        font_regular = font_bold
+
+    return font_regular, font_bold
+
+
+def sanitize_font_name(value: str) -> str:
+    sanitized = "".join(ch if ch.isalnum() else "_" for ch in value.strip())
+    return sanitized or "CustomFont"

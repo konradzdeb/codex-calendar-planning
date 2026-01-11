@@ -118,6 +118,16 @@ def resolve_output_path(
     help="JSON file with events and block definitions.",
 )
 @click.option(
+    "--font-regular",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Path to a TTF/OTF font file for regular text.",
+)
+@click.option(
+    "--font-bold",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Path to a TTF/OTF font file for bold text.",
+)
+@click.option(
     "--header",
     type=str,
     help="Header text printed above the calendar.",
@@ -134,6 +144,8 @@ def main(
     page_size: str,
     week_start: str,
     events: Path | None,
+    font_regular: Path | None,
+    font_bold: Path | None,
     header: str | None,
     footer: str | None,
 ) -> None:
@@ -145,6 +157,9 @@ def main(
 
     page_size_key = page_size.upper()
     week_start_key = week_start.upper()
+    font_regular_name, font_bold_name = calendar_module.register_fonts(
+        font_regular, font_bold
+    )
 
     loaded_events = None
     loaded_blocks = None
@@ -180,6 +195,8 @@ def main(
             events_by_date=events_by_date,
             header_text=header,
             footer_text=footer,
+            font_regular=font_regular_name,
+            font_bold=font_bold_name,
         )
         return
 
@@ -210,6 +227,8 @@ def main(
         events_by_month=events_by_month,
         header_text=header,
         footer_text=footer,
+        font_regular=font_regular_name,
+        font_bold=font_bold_name,
     )
 
 
