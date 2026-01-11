@@ -1,0 +1,45 @@
+{
+  "events": [
+    {
+      "title": "Event X",
+      "start": "2025-01-07 18:00",
+      "recurrence": {
+        "frequency": "weekly",
+        "byweekday": ["TUE"],
+        "until": "2025-04-30",
+        "except": ["2025-02-11", "2025-03-04"]
+      }
+    },
+    {
+      "title": "Project Check-in",
+      "date": "2025-01-15",
+      "time": "09:30"
+    }
+  ],
+  "blocks": [
+    {
+      "title": "Deep Work Block",
+      "color": "#E8F2FF",
+      "start_date": "2025-01-06",
+      "end_date": "2025-03-31",
+      "recurrence": {
+        "frequency": "weekly",
+        "interval": 2,
+        "byweekday": ["MON", "TUE", "WED", "THU"]
+      },
+      "except": ["2025-02-10"]
+    },
+    {
+      "title": "Schedule B",
+      "color": "#FDEBD2",
+      "start_date": "2025-01-10",
+      "end_date": "2025-03-31",
+      "recurrence": {
+        "frequency": "weekly",
+        "interval": 2,
+        "byweekday": ["FRI", "SAT", "SUN"]
+      },
+      "except": ["2025-02-14"]
+    }
+  ]
+}
