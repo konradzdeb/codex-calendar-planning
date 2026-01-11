@@ -156,7 +156,7 @@ def draw_calendar(
         pdf.line(left, y, right, y)
 
     pdf.setFont("Helvetica", 9)
-    event_font = "Helvetica"
+    event_font = "Helvetica-Bold"
     event_font_size = 7
     event_line_height = event_font_size + 2
     max_event_lines = max(0, int((row_height - 18) // event_line_height))
@@ -232,7 +232,8 @@ def generate_calendar_pdf(
     footer_text: str | None = None,
 ) -> None:
     pdf = canvas.Canvas(str(output_path), pagesize=page_size)
-    for month in months:
+    total_pages = len(months)
+    for page_index, month in enumerate(months, start=1):
         draw_calendar(
             pdf,
             year,
@@ -245,6 +246,8 @@ def generate_calendar_pdf(
             header_text,
             footer_text,
         )
+        if total_pages > 1:
+            draw_page_number(pdf, page_index, total_pages, page_size)
         pdf.showPage()
     pdf.save()
 
@@ -429,3 +432,17 @@ def get_block_color(value: str) -> "colors.Color":
     if value not in cache:
         cache[value] = colors.HexColor(value)
     return cache[value]
+
+
+def draw_page_number(
+    pdf: canvas.Canvas,
+    page_number: int,
+    total_pages: int,
+    page_size: tuple[float, float],
+) -> None:
+    width, _ = page_size
+    margin = 36
+    pdf.saveState()
+    pdf.setFont("Helvetica", 9)
+    pdf.drawRightString(width - margin, 10, f"Page {page_number} of {total_pages}")
+    pdf.restoreState()
