@@ -25,6 +25,10 @@ def default_output_path(year: int, month: int) -> Path:
     return Path(f"calendar-{year:04d}-{month:02d}.pdf")
 
 
+def default_range_output_path(year: int, start_month: int, end_month: int) -> Path:
+    return Path(f"calendar-{year:04d}-{start_month:02d}-{end_month:02d}.pdf")
+
+
 def month_title(year: int, month: int) -> str:
     return f"{calendar.month_name[month]} {year}"
 
@@ -212,6 +216,36 @@ def generate_month_pdf(
         footer_text,
     )
     pdf.showPage()
+    pdf.save()
+
+
+def generate_calendar_pdf(
+    year: int,
+    months: Sequence[int],
+    output_path: Path,
+    page_size: tuple[float, float],
+    firstweekday: int,
+    block_occurrences_by_month: Mapping[int, Mapping[date, list["Block"]]] | None = None,
+    legend_items: Sequence["Block"] | None = None,
+    events_by_month: Mapping[int, Mapping[date, list["Occurrence"]]] | None = None,
+    header_text: str | None = None,
+    footer_text: str | None = None,
+) -> None:
+    pdf = canvas.Canvas(str(output_path), pagesize=page_size)
+    for month in months:
+        draw_calendar(
+            pdf,
+            year,
+            month,
+            page_size,
+            firstweekday,
+            block_occurrences_by_month.get(month) if block_occurrences_by_month else None,
+            legend_items,
+            events_by_month.get(month) if events_by_month else None,
+            header_text,
+            footer_text,
+        )
+        pdf.showPage()
     pdf.save()
 
 

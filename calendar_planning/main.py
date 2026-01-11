@@ -9,14 +9,93 @@ from . import calendar as calendar_module
 from . import events as events_module
 
 
+def parse_months(value: str | None, default_month: int) -> list[int]:
+    if value is None:
+        return [default_month]
+    raw = value.strip()
+    if not raw:
+        raise click.BadParameter("Month is required.")
+    if "-" in raw:
+        start_raw, end_raw = (part.strip() for part in raw.split("-", 1))
+        if not start_raw or not end_raw:
+            raise click.BadParameter(
+                "Month range must look like 1-3.",
+                param_hint="month",
+            )
+        try:
+            start = int(start_raw)
+            end = int(end_raw)
+        except ValueError as exc:
+            raise click.BadParameter(
+                "Month range must be numeric (e.g. 1-3).",
+                param_hint="month",
+            ) from exc
+        if not 1 <= start <= 12 or not 1 <= end <= 12:
+            raise click.BadParameter(
+                "Month range must be within 1-12.",
+                param_hint="month",
+            )
+        if start > end:
+            raise click.BadParameter(
+                "Month range start must be <= end.",
+                param_hint="month",
+            )
+        return list(range(start, end + 1))
+    try:
+        month = int(raw)
+    except ValueError as exc:
+        raise click.BadParameter(
+            "Month must be a number or a range like 1-3.",
+            param_hint="month",
+        ) from exc
+    if not 1 <= month <= 12:
+        raise click.BadParameter("Month must be between 1 and 12.", param_hint="month")
+    return [month]
+
+
+def resolve_output_path(
+    output: Path | None,
+    year: int,
+    months: list[int],
+) -> Path:
+    if not months:
+        raise click.BadParameter("Month is required.")
+
+    if len(months) == 1:
+        default_name = calendar_module.default_output_path(year, months[0])
+    else:
+        default_name = calendar_module.default_range_output_path(
+            year, months[0], months[-1]
+        )
+
+    if output is None:
+        output_dir = Path("out")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        return output_dir / default_name
+
+    if output.exists() and output.is_dir():
+        output.mkdir(parents=True, exist_ok=True)
+        return output / default_name
+
+    if len(months) > 1 and output.suffix.lower() != ".pdf":
+        output.mkdir(parents=True, exist_ok=True)
+        return output / default_name
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    return output
+
+
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument("year", type=int, required=False)
-@click.argument("month", type=click.IntRange(1, 12), required=False)
+@click.argument("month", required=False, metavar="MONTH|START-END")
 @click.option(
     "--output",
     "-o",
-    type=click.Path(dir_okay=False, path_type=Path),
-    help="Output PDF path (defaults to calendar-YYYY-MM.pdf).",
+    type=click.Path(dir_okay=True, path_type=Path),
+    help=(
+        "Output PDF path (defaults to out/calendar-YYYY-MM.pdf). "
+        "For month ranges, outputs a single multi-page PDF."
+    ),
 )
 @click.option(
     "--page-size",
@@ -28,7 +107,7 @@ from . import events as events_module
 @click.option(
     "--week-start",
     type=click.Choice(sorted(calendar_module.WEEK_STARTS.keys()), case_sensitive=False),
-    default="SUN",
+    default="MON",
     show_default=True,
     help="Weekday to start the calendar grid.",
 )
@@ -50,7 +129,7 @@ from . import events as events_module
 )
 def main(
     year: int | None,
-    month: int | None,
+    month: str | None,
     output: Path | None,
     page_size: str,
     week_start: str,
@@ -61,37 +140,74 @@ def main(
     today = date.today()
     if year is None:
         year = today.year
-    if month is None:
-        month = today.month
+
+    months = parse_months(month, today.month)
 
     page_size_key = page_size.upper()
     week_start_key = week_start.upper()
 
-    if output is None:
-        output_dir = Path("out")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output = output_dir / calendar_module.default_output_path(year, month)
-
-    events_by_date = None
-    block_occurrences_by_date = None
+    loaded_events = None
+    loaded_blocks = None
     legend_items = None
     if events is not None:
         loaded_events, loaded_blocks = events_module.load_calendar_data(events)
-        events_by_date = events_module.events_for_month(loaded_events, year, month)
-        block_occurrences_by_date = events_module.blocks_for_month(
-            loaded_blocks, year, month
-        )
         legend_items = events_module.block_legend_items(loaded_blocks)
 
-    calendar_module.generate_month_pdf(
+    output_path = resolve_output_path(output, year, months)
+
+    if len(months) == 1:
+        month_value = months[0]
+        events_by_date = None
+        block_occurrences_by_date = None
+        if loaded_events is not None and loaded_blocks is not None:
+            events_by_date = events_module.events_for_month(
+                loaded_events, year, month_value
+            )
+            block_occurrences_by_date = events_module.blocks_for_month(
+                loaded_blocks,
+                year,
+                month_value,
+                calendar_module.WEEK_STARTS[week_start_key],
+            )
+        calendar_module.generate_month_pdf(
+            year=year,
+            month=month_value,
+            output_path=output_path,
+            page_size=calendar_module.PAGE_SIZES[page_size_key],
+            firstweekday=calendar_module.WEEK_STARTS[week_start_key],
+            block_occurrences_by_date=block_occurrences_by_date,
+            legend_items=legend_items,
+            events_by_date=events_by_date,
+            header_text=header,
+            footer_text=footer,
+        )
+        return
+
+    events_by_month = None
+    block_occurrences_by_month = None
+    if loaded_events is not None and loaded_blocks is not None:
+        events_by_month = {}
+        block_occurrences_by_month = {}
+        for month_value in months:
+            events_by_month[month_value] = events_module.events_for_month(
+                loaded_events, year, month_value
+            )
+            block_occurrences_by_month[month_value] = events_module.blocks_for_month(
+                loaded_blocks,
+                year,
+                month_value,
+                calendar_module.WEEK_STARTS[week_start_key],
+            )
+
+    calendar_module.generate_calendar_pdf(
         year=year,
-        month=month,
-        output_path=output,
+        months=months,
+        output_path=output_path,
         page_size=calendar_module.PAGE_SIZES[page_size_key],
         firstweekday=calendar_module.WEEK_STARTS[week_start_key],
-        block_occurrences_by_date=block_occurrences_by_date,
+        block_occurrences_by_month=block_occurrences_by_month,
         legend_items=legend_items,
-        events_by_date=events_by_date,
+        events_by_month=events_by_month,
         header_text=header,
         footer_text=footer,
     )

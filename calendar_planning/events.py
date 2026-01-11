@@ -3,7 +3,7 @@ from __future__ import annotations
 import calendar as calendar_module
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Iterable
 
@@ -93,6 +93,26 @@ def parse_weekday(value: str | int) -> int:
     if key in WEEKDAY_MAP:
         return WEEKDAY_MAP[key]
     raise ValueError(f"Invalid weekday '{value}'. Use MON-SUN.")
+
+
+def week_start_date(value: date, week_start: int) -> date:
+    offset = (value.weekday() - week_start) % 7
+    return value - timedelta(days=offset)
+
+
+def next_weekday_on_or_after(start_date: date, weekday: int) -> date:
+    days_ahead = (weekday - start_date.weekday()) % 7
+    return start_date + timedelta(days=days_ahead)
+
+
+def block_anchor_week_start(
+    start_date: date,
+    byweekday: tuple[int, ...],
+    week_start: int,
+) -> date:
+    anchor_weekday = min(byweekday, key=lambda day: (day - week_start) % 7)
+    anchor_date = next_weekday_on_or_after(start_date, anchor_weekday)
+    return week_start_date(anchor_date, week_start)
 
 
 def parse_start(raw: dict) -> tuple[date, time | None]:
@@ -337,10 +357,20 @@ def block_legend_items(blocks: Iterable[Block]) -> list[Block]:
     return legend_items
 
 
-def block_dates_for_month(block: Block, year: int, month: int) -> set[date]:
+def block_dates_for_month(
+    block: Block,
+    year: int,
+    month: int,
+    week_start: int,
+) -> set[date]:
     days_in_month = calendar_module.monthrange(year, month)[1]
     blocked_dates: set[date] = set()
     rule = block.recurrence
+    anchor_week_start = (
+        block_anchor_week_start(block.start_date, rule.byweekday, week_start)
+        if rule is not None
+        else week_start_date(block.start_date, week_start)
+    )
 
     effective_end = block.end_date
     if rule is not None and rule.until is not None and rule.until < effective_end:
@@ -354,14 +384,16 @@ def block_dates_for_month(block: Block, year: int, month: int) -> set[date]:
         current_date = date(year, month, day)
         if current_date < block.start_date or current_date > effective_end:
             continue
+        if rule is not None and current_date < anchor_week_start:
+            continue
         if current_date in skip_dates:
             continue
         if rule is None:
             blocked_dates.add(current_date)
             continue
 
-        weeks_since_start = (current_date - block.start_date).days // 7
-        if weeks_since_start % rule.interval != 0:
+        weeks_since_anchor = (current_date - anchor_week_start).days // 7
+        if weeks_since_anchor % rule.interval != 0:
             continue
         if current_date.weekday() not in rule.byweekday:
             continue
@@ -373,9 +405,10 @@ def blocks_for_month(
     blocks: Iterable[Block],
     year: int,
     month: int,
+    week_start: int,
 ) -> dict[date, list[Block]]:
     blocked_dates: dict[date, list[Block]] = {}
     for block in blocks:
-        for blocked_date in block_dates_for_month(block, year, month):
+        for blocked_date in block_dates_for_month(block, year, month, week_start):
             blocked_dates.setdefault(blocked_date, []).append(block)
     return blocked_dates
