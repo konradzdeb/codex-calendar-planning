@@ -7,6 +7,7 @@ import click
 
 from . import calendar as calendar_module
 from . import events as events_module
+from . import ics as ics_module
 
 
 def parse_months(value: str | None, default_month: int) -> list[int]:
@@ -85,6 +86,14 @@ def resolve_output_path(
     return output
 
 
+def resolve_ics_output_path(output: Path | None, pdf_output: Path) -> Path:
+    if output is None:
+        return pdf_output.with_suffix(".ics")
+    if output.exists() and output.is_dir():
+        raise click.BadParameter("ICS output must be a file path.", param_hint="out-ics")
+    return output
+
+
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument("year", type=int, required=False)
 @click.argument("month", required=False, metavar="MONTH|START-END")
@@ -96,6 +105,16 @@ def resolve_output_path(
         "Output PDF path (defaults to out/calendar-YYYY-MM.pdf). "
         "For month ranges, outputs a single multi-page PDF."
     ),
+)
+@click.option(
+    "--out-ics",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Output ICS path (defaults to the PDF path with a .ics extension).",
+)
+@click.option(
+    "--no-ics",
+    is_flag=True,
+    help="Skip generating the ICS file.",
 )
 @click.option(
     "--page-size",
@@ -141,6 +160,8 @@ def main(
     year: int | None,
     month: str | None,
     output: Path | None,
+    out_ics: Path | None,
+    no_ics: bool,
     page_size: str,
     week_start: str,
     events: Path | None,
@@ -169,6 +190,9 @@ def main(
         legend_items = events_module.block_legend_items(loaded_blocks)
 
     output_path = resolve_output_path(output, year, months)
+    ics_output_path = None
+    if not no_ics:
+        ics_output_path = resolve_ics_output_path(out_ics, output_path)
 
     if len(months) == 1:
         month_value = months[0]
@@ -198,38 +222,49 @@ def main(
             font_regular=font_regular_name,
             font_bold=font_bold_name,
         )
-        return
+    else:
+        events_by_month = None
+        block_occurrences_by_month = None
+        if loaded_events is not None and loaded_blocks is not None:
+            events_by_month = {}
+            block_occurrences_by_month = {}
+            for month_value in months:
+                events_by_month[month_value] = events_module.events_for_month(
+                    loaded_events, year, month_value
+                )
+                block_occurrences_by_month[month_value] = (
+                    events_module.blocks_for_month(
+                        loaded_blocks,
+                        year,
+                        month_value,
+                        calendar_module.WEEK_STARTS[week_start_key],
+                    )
+                )
 
-    events_by_month = None
-    block_occurrences_by_month = None
-    if loaded_events is not None and loaded_blocks is not None:
-        events_by_month = {}
-        block_occurrences_by_month = {}
-        for month_value in months:
-            events_by_month[month_value] = events_module.events_for_month(
-                loaded_events, year, month_value
-            )
-            block_occurrences_by_month[month_value] = events_module.blocks_for_month(
-                loaded_blocks,
-                year,
-                month_value,
-                calendar_module.WEEK_STARTS[week_start_key],
-            )
+        calendar_module.generate_calendar_pdf(
+            year=year,
+            months=months,
+            output_path=output_path,
+            page_size=calendar_module.PAGE_SIZES[page_size_key],
+            firstweekday=calendar_module.WEEK_STARTS[week_start_key],
+            block_occurrences_by_month=block_occurrences_by_month,
+            legend_items=legend_items,
+            events_by_month=events_by_month,
+            header_text=header,
+            footer_text=footer,
+            font_regular=font_regular_name,
+            font_bold=font_bold_name,
+        )
 
-    calendar_module.generate_calendar_pdf(
-        year=year,
-        months=months,
-        output_path=output_path,
-        page_size=calendar_module.PAGE_SIZES[page_size_key],
-        firstweekday=calendar_module.WEEK_STARTS[week_start_key],
-        block_occurrences_by_month=block_occurrences_by_month,
-        legend_items=legend_items,
-        events_by_month=events_by_month,
-        header_text=header,
-        footer_text=footer,
-        font_regular=font_regular_name,
-        font_bold=font_bold_name,
-    )
+    if ics_output_path is not None:
+        ics_module.write_calendar_ics(
+            ics_output_path,
+            events=loaded_events or [],
+            blocks=loaded_blocks or [],
+            year=year,
+            months=months,
+            week_start=calendar_module.WEEK_STARTS[week_start_key],
+        )
 
 
 if __name__ == "__main__":

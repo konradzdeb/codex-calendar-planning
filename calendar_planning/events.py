@@ -16,6 +16,7 @@ WEEKDAY_MAP = {
     "SAT": calendar_module.SATURDAY,
     "SUN": calendar_module.SUNDAY,
 }
+DEFAULT_EVENT_DURATION = timedelta(minutes=15)
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class Event:
     title: str
     start_date: date
     start_time: time | None
+    duration: timedelta | None
     recurrence: RecurrenceRule | None
 
 
@@ -50,6 +52,7 @@ class Occurrence:
     title: str
     date: date
     time: time | None
+    duration: timedelta | None
 
     def label(self) -> str:
         if self.time is None:
@@ -71,6 +74,25 @@ def parse_time(value: str) -> time:
         except ValueError:
             continue
     raise ValueError(f"Invalid time '{value}'. Use HH:MM or HH:MM:SS.")
+
+
+def parse_duration(raw: object, *, context: str) -> timedelta:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{context} 'duration' must be an object.")
+
+    def parse_part(value: object, label: str) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{context} 'duration.{label}' must be an integer.")
+        if value < 0:
+            raise ValueError(f"{context} 'duration.{label}' must be >= 0.")
+        return value
+
+    hours = parse_part(raw.get("hours", 0), "hours")
+    minutes = parse_part(raw.get("minutes", 0), "minutes")
+    duration = timedelta(hours=hours, minutes=minutes)
+    if duration <= timedelta(0):
+        raise ValueError(f"{context} 'duration' must be at least 1 minute.")
+    return duration
 
 
 def parse_color(value: str) -> str:
@@ -209,6 +231,15 @@ def parse_events(items: list[object]) -> list[Event]:
         if not isinstance(title, str) or not title.strip():
             raise ValueError(f"Event #{index + 1} requires a non-empty title.")
         start_date, start_time = parse_start(raw)
+        if "duration" in raw and start_time is None:
+            raise ValueError(f"Event #{index + 1} 'duration' requires a start time.")
+        duration = None
+        if start_time is not None:
+            duration = (
+                parse_duration(raw.get("duration"), context=f"Event #{index + 1}")
+                if "duration" in raw
+                else DEFAULT_EVENT_DURATION
+            )
         recurrence_raw = raw.get("recurrence")
         recurrence = (
             parse_recurrence(recurrence_raw, start_date, context="Event")
@@ -220,6 +251,7 @@ def parse_events(items: list[object]) -> list[Event]:
                 title=title.strip(),
                 start_date=start_date,
                 start_time=start_time,
+                duration=duration,
                 recurrence=recurrence,
             )
         )
@@ -309,7 +341,12 @@ def event_occurrences_for_month(
         if event.recurrence is None:
             if current_date == event.start_date:
                 occurrences.append(
-                    Occurrence(event.title, current_date, event.start_time)
+                    Occurrence(
+                        event.title,
+                        current_date,
+                        event.start_time,
+                        event.duration,
+                    )
                 )
             continue
 
@@ -324,7 +361,14 @@ def event_occurrences_for_month(
                 continue
             if current_date.weekday() not in rule.byweekday:
                 continue
-            occurrences.append(Occurrence(event.title, current_date, event.start_time))
+            occurrences.append(
+                Occurrence(
+                    event.title,
+                    current_date,
+                    event.start_time,
+                    event.duration,
+                )
+            )
     return occurrences
 
 
